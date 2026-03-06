@@ -1,0 +1,104 @@
+version: '3.8'
+
+x-common:
+  database:
+    &db-environment
+    MYSQL_PASSWORD: &db-password "CHANGE_ME"          # Ganti dengan password aman
+    MYSQL_ROOT_PASSWORD: "CHANGE_ME_TOO"              # Ganti dengan root password
+
+  panel:
+    &panel-environment
+    APP_URL: "https://pterodactyl.example.com"        # Ganti dengan domain asli
+    APP_TIMEZONE: "UTC"                                # Sesuaikan timezone
+    APP_SERVICE_AUTHOR: "noreply@example.com"          # Email untuk notifikasi
+    TRUSTED_PROXIES: "*"                                # Jika di belakang reverse proxy
+    # LE_EMAIL: ""                                      # Isi jika ingin auto SSL via Let's Encrypt
+
+  mail:
+    &mail-environment
+    MAIL_FROM: "noreply@example.com"
+    MAIL_DRIVER: "smtp"
+    MAIL_HOST: "mail"
+    MAIL_PORT: "1025"
+    MAIL_USERNAME: ""
+    MAIL_PASSWORD: ""
+    MAIL_ENCRYPTION: "tls"                              # Ubah dari "true" menjadi "tls"
+
+services:
+  database:
+    image: mariadb:10.11                                 # Upgrade ke versi terbaru LTS
+    restart: always
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - "/srv/pterodactyl/database:/var/lib/mysql"
+    environment:
+      <<: *db-environment
+      MYSQL_DATABASE: "panel"
+      MYSQL_USER: "pterodactyl"
+    networks:
+      - pterodactyl_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  cache:
+    image: redis:7-alpine                                # Upgrade ke versi terbaru
+    restart: always
+    networks:
+      - pterodactyl_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  panel:
+    image: ghcr.io/pterodactyl/panel:latest
+    restart: always
+    ports:
+      - "80:80"                                           # HTTP
+      - "443:443"                                         # HTTPS (jika SSL di container)
+    depends_on:
+      database:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    volumes:
+      - "/srv/pterodactyl/var/:/app/var/"
+      - "/srv/pterodactyl/nginx/:/etc/nginx/http.d/"
+      - "/srv/pterodactyl/certs/:/etc/letsencrypt/"
+      - "/srv/pterodactyl/logs/:/app/storage/logs"
+    environment:
+      # Gabungkan anchor panel dan mail dengan menulis ulang variabel
+      APP_URL: *APP_URL
+      APP_TIMEZONE: *APP_TIMEZONE
+      APP_SERVICE_AUTHOR: *APP_SERVICE_AUTHOR
+      TRUSTED_PROXIES: *TRUSTED_PROXIES
+      # LE_EMAIL: *LE_EMAIL
+
+      MAIL_FROM: *MAIL_FROM
+      MAIL_DRIVER: *MAIL_DRIVER
+      MAIL_HOST: *MAIL_HOST
+      MAIL_PORT: *MAIL_PORT
+      MAIL_USERNAME: *MAIL_USERNAME
+      MAIL_PASSWORD: *MAIL_PASSWORD
+      MAIL_ENCRYPTION: *MAIL_ENCRYPTION
+
+      DB_PASSWORD: *db-password
+      APP_ENV: "production"
+      APP_ENVIRONMENT_ONLY: "false"
+      CACHE_DRIVER: "redis"
+      SESSION_DRIVER: "redis"
+      QUEUE_DRIVER: "redis"
+      REDIS_HOST: "cache"
+      DB_HOST: "database"
+      DB_PORT: "3306"
+    networks:
+      - pterodactyl_network
+
+networks:
+  pterodactyl_network:
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
